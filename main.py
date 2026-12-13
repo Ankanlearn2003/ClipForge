@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 import os
 import re
 import shutil
@@ -15,11 +16,14 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 import yt_dlp
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("clipforge")
+
 MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "200"))
 MAX_FILESIZE_BYTES = MAX_FILESIZE_MB * 1024 * 1024
 
 limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ClipForge API", version="1.1.0")
+app = FastAPI(title="ClipForge API", version="1.2.0")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -39,6 +43,22 @@ app.add_middleware(
 
 class VideoInfoRequest(BaseModel):
     url: str
+
+
+class YtdlpLogger:
+    def __init__(self):
+        self.warnings: list[str] = []
+
+    def debug(self, msg):
+        pass
+
+    def warning(self, msg):
+        text = str(msg)
+        logger.warning("[yt-dlp] %s", text)
+        self.warnings.append(text)
+
+    def error(self, msg):
+        logger.error("[yt-dlp] %s", msg)
 
 
 def validate_url(url: str) -> str:
@@ -66,6 +86,20 @@ def validate_url(url: str) -> str:
             )
 
     return clean_url
+
+
+def get_vimeo_embed_url(url: str) -> str | None:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host not in ("vimeo.com", "www.vimeo.com"):
+        return None
+    match = re.match(r"^/(\d+)(?:/([A-Za-z0-9]+))?/?$", parsed.path)
+    if not match:
+        return None
+    video_id, privacy_hash = match.group(1), match.group(2)
+    if privacy_hash:
+        return f"https://player.vimeo.com/video/{video_id}?h={privacy_hash}"
+    return f"https://player.vimeo.com/video/{video_id}"
 
 
 def find_cookie_source() -> str | None:
@@ -105,9 +139,33 @@ def find_downloaded_file(temp_dir: str, preferred_ext: str) -> str | None:
     return max(files, key=os.path.getsize)
 
 
-def format_ytdlp_error(err: Exception, has_cookies: bool) -> str:
+def run_ytdlp_with_fallback(url: str, base_opts: dict, download: bool):
+    try:
+        with yt_dlp.YoutubeDL(base_opts) as ydl:
+            return ydl.extract_info(url, download=download)
+    except yt_dlp.utils.DownloadError as err:
+        embed_url = get_vimeo_embed_url(url)
+        if embed_url and "logged-in" in str(err).lower():
+            logger.info("Retrying Vimeo via embed player URL: %s", embed_url)
+            retry_opts = {
+                **base_opts,
+                "http_headers": {
+                    **(base_opts.get("http_headers") or {}),
+                    "Referer": "https://vimeo.com/",
+                },
+            }
+            with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                return ydl.extract_info(embed_url, download=download)
+        raise
+
+
+def format_ytdlp_error(
+    err: Exception, has_cookies: bool, warnings: list[str] | None = None
+) -> str:
     msg = str(err).splitlines()[-1] if str(err) else "Extraction failed."
-    if "Sign in to confirm you’re not a bot" in msg or "Sign in to confirm you're not a bot" in msg:
+    lower_msg = msg.lower()
+
+    if "sign in to confirm" in lower_msg and "not a bot" in lower_msg:
         if has_cookies:
             return (
                 "Platform rejected the server session (bot check). "
@@ -115,8 +173,12 @@ def format_ytdlp_error(err: Exception, has_cookies: bool) -> str:
             )
         return (
             "Platform blocked this cloud IP (bot check). "
-            "Add cookies.txt to Render Secret Files to authenticate YouTube requests."
+            "Add cookies.txt to Render Secret Files to authenticate requests."
         )
+
+    if "failed to extract any player response" in lower_msg and warnings:
+        return f"{msg} | Cause: {warnings[-1]}"
+
     return msg
 
 
@@ -147,24 +209,29 @@ def get_video_info(request: Request, payload: VideoInfoRequest):
     url = validate_url(payload.url)
     temp_dir = tempfile.mkdtemp(prefix="clipforge_info_")
     cookiefile = get_writable_cookiefile(temp_dir)
+    ydl_logger = YtdlpLogger()
 
     ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
+        "quiet": False,
+        "no_warnings": False,
         "noplaylist": True,
         "skip_download": True,
+        "cachedir": False,
+        "source_address": "0.0.0.0",
+        "logger": ydl_logger,
     }
     if cookiefile:
         ydl_opts["cookiefile"] = cookiefile
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = run_ytdlp_with_fallback(url, ydl_opts, download=False)
     except yt_dlp.utils.DownloadError as e:
         raise HTTPException(
-            status_code=400, detail=format_ytdlp_error(e, cookiefile is not None)
+            status_code=400,
+            detail=format_ytdlp_error(e, cookiefile is not None, ydl_logger.warnings),
         )
     except Exception:
+        logger.exception("Unexpected error during /api/info")
         raise HTTPException(
             status_code=500, detail="Unexpected error while analyzing the link."
         )
@@ -223,6 +290,7 @@ def download_media(
 
     temp_dir = tempfile.mkdtemp(prefix="clipforge_")
     cookiefile = get_writable_cookiefile(temp_dir)
+    ydl_logger = YtdlpLogger()
     output_template = os.path.join(temp_dir, "%(title).75s.%(ext)s")
 
     if mode == "audio":
@@ -231,8 +299,11 @@ def download_media(
             "outtmpl": output_template,
             "restrictfilenames": True,
             "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
+            "quiet": False,
+            "no_warnings": False,
+            "cachedir": False,
+            "source_address": "0.0.0.0",
+            "logger": ydl_logger,
             "max_filesize": MAX_FILESIZE_BYTES,
             "postprocessors": [
                 {
@@ -255,8 +326,11 @@ def download_media(
             "merge_output_format": "mp4",
             "restrictfilenames": True,
             "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
+            "quiet": False,
+            "no_warnings": False,
+            "cachedir": False,
+            "source_address": "0.0.0.0",
+            "logger": ydl_logger,
             "max_filesize": MAX_FILESIZE_BYTES,
         }
         preferred_ext = "mp4"
@@ -265,8 +339,7 @@ def download_media(
         ydl_opts["cookiefile"] = cookiefile
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.extract_info(clean_url, download=True)
+        run_ytdlp_with_fallback(clean_url, ydl_opts, download=True)
 
         final_path = find_downloaded_file(temp_dir, preferred_ext)
         if not final_path:
@@ -287,10 +360,12 @@ def download_media(
     except yt_dlp.utils.DownloadError as e:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise HTTPException(
-            status_code=400, detail=format_ytdlp_error(e, cookiefile is not None)
+            status_code=400,
+            detail=format_ytdlp_error(e, cookiefile is not None, ydl_logger.warnings),
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
+        logger.exception("Unexpected error during /api/download")
         raise HTTPException(
             status_code=500, detail="Server error while processing media."
         )
