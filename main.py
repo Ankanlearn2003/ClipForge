@@ -15,18 +15,24 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 import yt_dlp
 
-MAX_FILESIZE_MB = 200
+MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "200"))
 MAX_FILESIZE_BYTES = MAX_FILESIZE_MB * 1024 * 1024
 
 limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ClipForge API", version="1.0.0")
+app = FastAPI(title="ClipForge API", version="1.1.0")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Replace with your domain if frontend is hosted separately
-    allow_methods=["GET", "POST"],
+    allow_origins=[
+        "https://ankanlearn2003.github.io",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+    ],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -55,16 +61,40 @@ def validate_url(url: str) -> str:
             or ip_obj.is_multicast
             or ip_obj.is_reserved
         ):
-            raise HTTPException(status_code=400, detail="Private or internal URLs are not permitted.")
+            raise HTTPException(
+                status_code=400, detail="Private or internal URLs are not permitted."
+            )
 
     return clean_url
+
+
+def find_cookie_source() -> str | None:
+    candidates = [
+        os.environ.get("YTDLP_COOKIES"),
+        "/etc/secrets/cookies.txt",
+        os.path.join(os.getcwd(), "cookies.txt"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path) and os.path.getsize(path) > 0:
+            return path
+    return None
+
+
+def get_writable_cookiefile(target_dir: str) -> str | None:
+    src = find_cookie_source()
+    if not src:
+        return None
+    dst = os.path.join(target_dir, "cookies.txt")
+    shutil.copyfile(src, dst)
+    return dst
 
 
 def find_downloaded_file(temp_dir: str, preferred_ext: str) -> str | None:
     files = [
         os.path.join(temp_dir, f)
         for f in os.listdir(temp_dir)
-        if not f.endswith((".part", ".ytdl", ".temp"))
+        if f != "cookies.txt"
+        and not f.endswith((".part", ".ytdl", ".temp"))
         and os.path.isfile(os.path.join(temp_dir, f))
     ]
     if not files:
@@ -75,34 +105,71 @@ def find_downloaded_file(temp_dir: str, preferred_ext: str) -> str | None:
     return max(files, key=os.path.getsize)
 
 
-@app.get("/")
-def serve_frontend():
-    return FileResponse("static/index.html")
+def format_ytdlp_error(err: Exception, has_cookies: bool) -> str:
+    msg = str(err).splitlines()[-1] if str(err) else "Extraction failed."
+    if "Sign in to confirm you’re not a bot" in msg or "Sign in to confirm you're not a bot" in msg:
+        if has_cookies:
+            return (
+                "Platform rejected the server session (bot check). "
+                "Refresh cookies.txt in Render Secret Files."
+            )
+        return (
+            "Platform blocked this cloud IP (bot check). "
+            "Add cookies.txt to Render Secret Files to authenticate YouTube requests."
+        )
+    return msg
 
 
-@app.get("/health")
+@app.api_route("/", methods=["GET", "HEAD"])
+def root():
+    return {
+        "status": "ok",
+        "service": "ClipForge API",
+        "frontend": "https://ankanlearn2003.github.io/ClipForge/",
+        "docs": "/docs",
+    }
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health_check():
-    return {"status": "ok", "service": "ClipForge"}
+    return {
+        "status": "ok",
+        "service": "ClipForge",
+        "cookies_configured": find_cookie_source() is not None,
+        "ffmpeg_available": shutil.which("ffmpeg") is not None,
+        "deno_available": shutil.which("deno") is not None,
+    }
 
 
 @app.post("/api/info")
 @limiter.limit("15/minute")
 def get_video_info(request: Request, payload: VideoInfoRequest):
     url = validate_url(payload.url)
+    temp_dir = tempfile.mkdtemp(prefix="clipforge_info_")
+    cookiefile = get_writable_cookiefile(temp_dir)
+
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
     }
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
     except yt_dlp.utils.DownloadError as e:
-        raise HTTPException(status_code=400, detail=f"Unable to fetch video info: {str(e).splitlines()[-1]}")
+        raise HTTPException(
+            status_code=400, detail=format_ytdlp_error(e, cookiefile is not None)
+        )
     except Exception:
-        raise HTTPException(status_code=500, detail="Unexpected error while analyzing the link.")
+        raise HTTPException(
+            status_code=500, detail="Unexpected error while analyzing the link."
+        )
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
     formats = []
     seen_heights = set()
@@ -116,13 +183,17 @@ def get_video_info(request: Request, payload: VideoInfoRequest):
         if height and vcodec and vcodec != "none" and ext in ("mp4", "webm"):
             if height not in seen_heights:
                 seen_heights.add(height)
-                formats.append({
-                    "format_id": f["format_id"],
-                    "resolution": f"{height}p",
-                    "height": height,
-                    "ext": ext,
-                    "filesize_mb": round(filesize / (1024 * 1024), 1) if filesize else None,
-                })
+                formats.append(
+                    {
+                        "format_id": f["format_id"],
+                        "resolution": f"{height}p",
+                        "height": height,
+                        "ext": ext,
+                        "filesize_mb": round(filesize / (1024 * 1024), 1)
+                        if filesize
+                        else None,
+                    }
+                )
 
     formats.sort(key=lambda x: x["height"], reverse=True)
 
@@ -151,6 +222,7 @@ def download_media(
         raise HTTPException(status_code=400, detail="Invalid format identifier.")
 
     temp_dir = tempfile.mkdtemp(prefix="clipforge_")
+    cookiefile = get_writable_cookiefile(temp_dir)
     output_template = os.path.join(temp_dir, "%(title).75s.%(ext)s")
 
     if mode == "audio":
@@ -189,6 +261,9 @@ def download_media(
         }
         preferred_ext = "mp4"
 
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
+
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.extract_info(clean_url, download=True)
@@ -211,10 +286,14 @@ def download_media(
         raise
     except yt_dlp.utils.DownloadError as e:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"Download failed: {str(e).splitlines()[-1]}")
+        raise HTTPException(
+            status_code=400, detail=format_ytdlp_error(e, cookiefile is not None)
+        )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail="Server error while processing media.")
+        raise HTTPException(
+            status_code=500, detail="Server error while processing media."
+        )
 
     background_tasks.add_task(shutil.rmtree, temp_dir, True)
     return FileResponse(
