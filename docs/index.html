@@ -449,8 +449,8 @@
     </div>
 
     <p class="footer">
-      ClipForge supports publicly accessible, non-DRM media only (max 200 MB per file). Ensure you have
-      permission from the content owner and comply with each platform's Terms of Service.
+      ClipForge supports publicly accessible, non-DRM media only (max <span id="maxLimitText">450</span> MB per file).
+      Ensure you have permission from the content owner and comply with each platform's Terms of Service.
     </p>
   </div>
 
@@ -467,7 +467,7 @@
     };
 
     const STORAGE_KEY = "clipforge_engine";
-    const MAX_MB = 200;
+    const MAX_MB = 450; // Match MAX_FILESIZE_MB in Railway / Render env vars
     let activeEngine = "low";
     let healthCheckToken = 0;
     let currentUrl = "";
@@ -492,6 +492,9 @@
     const modeAudioBtn = document.getElementById("modeAudio");
     const formatSelect = document.getElementById("formatSelect");
     const downloadBtn = document.getElementById("downloadBtn");
+    const maxLimitText = document.getElementById("maxLimitText");
+
+    maxLimitText.textContent = MAX_MB;
 
     function getApiBase() {
       return ENGINES[activeEngine].url;
@@ -520,7 +523,7 @@
     function formatSizeTag(mb, estimated = true) {
       if (!mb || isNaN(mb)) return "";
       const prefix = estimated ? "~" : "";
-      const limitFlag = mb > MAX_MB ? " — Over 200 MB limit" : "";
+      const limitFlag = mb > MAX_MB ? ` — Over ${MAX_MB} MB limit` : "";
       return ` (${prefix}${mb} MB${limitFlag})`;
     }
 
@@ -671,7 +674,10 @@
 
       downloadBtn.disabled = true;
       downloadBtn.textContent = "Processing...";
-      showFeedback(`Downloading & merging on ${ENGINES[activeEngine].label}...`, "info");
+      showFeedback(
+        `Downloading & merging on ${ENGINES[activeEngine].label}... Larger files may take a minute.`,
+        "info"
+      );
 
       try {
         const res = await fetch(endpoint);
