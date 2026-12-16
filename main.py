@@ -23,7 +23,7 @@ MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "200"))
 MAX_FILESIZE_BYTES = MAX_FILESIZE_MB * 1024 * 1024
 
 limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ClipForge API", version="1.3.0")
+app = FastAPI(title="ClipForge API", version="1.4.0")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -195,7 +195,6 @@ def run_ytdlp_with_fallback(
         err_text = str(err).lower()
         warn_text = " ".join(warnings).lower()
 
-        # Fallback 1: Public Vimeo links via embed player
         embed_url = get_vimeo_embed_url(url)
         if embed_url and "logged-in" in err_text:
             logger.info("Retrying Vimeo via embed player URL: %s", embed_url)
@@ -209,7 +208,6 @@ def run_ytdlp_with_fallback(
             with yt_dlp.YoutubeDL(retry_opts) as ydl:
                 return ydl.extract_info(embed_url, download=download)
 
-        # Fallback 2: YouTube alternate player clients on 403 / empty player response
         if (
             is_youtube_url(url)
             and not get_youtube_clients_override()
@@ -269,6 +267,77 @@ def format_ytdlp_error(
         return f"{msg} | Cause: {last_warning}"
 
     return msg
+
+
+def extract_formats_with_sizes(info: dict) -> list[dict]:
+    duration = info.get("duration") or 0
+    all_formats = info.get("formats", [])
+
+    # Estimate best audio track size so merged MP4 sizes reflect video + audio
+    best_audio_bytes = 0.0
+    for f in all_formats:
+        vcodec = f.get("vcodec")
+        acodec = f.get("acodec")
+        if (not vcodec or vcodec == "none") and acodec and acodec != "none":
+            a_bytes = f.get("filesize") or f.get("filesize_approx")
+            if not a_bytes and f.get("tbr") and duration:
+                a_bytes = (f["tbr"] * 1000 / 8) * duration
+            if a_bytes and a_bytes > best_audio_bytes:
+                best_audio_bytes = float(a_bytes)
+
+    by_height: dict[int, dict] = {}
+
+    for f in all_formats:
+        height = f.get("height")
+        vcodec = f.get("vcodec")
+        acodec = f.get("acodec")
+        ext = f.get("ext")
+        protocol = (f.get("protocol") or "").lower()
+
+        if not (height and vcodec and vcodec != "none" and ext in ("mp4", "webm")):
+            continue
+
+        raw_bytes = f.get("filesize") or f.get("filesize_approx")
+        is_exact = bool(raw_bytes)
+        if not raw_bytes and f.get("tbr") and duration:
+            raw_bytes = (f["tbr"] * 1000 / 8) * duration
+
+        has_embedded_audio = bool(acodec and acodec != "none")
+        total_bytes = None
+        if raw_bytes:
+            total_bytes = float(raw_bytes) + (0.0 if has_embedded_audio else best_audio_bytes)
+
+        is_hls = "m3u8" in protocol
+        # Prefer formats with real byte sizes over HLS streams without size metadata
+        score = (
+            1 if is_exact else 0,
+            0 if is_hls else 1,
+            1 if ext == "mp4" else 0,
+            1 if total_bytes else 0,
+        )
+
+        if height not in by_height or score > by_height[height]["_score"]:
+            filesize_mb = (
+                max(0.1, round(total_bytes / (1024 * 1024), 1))
+                if total_bytes
+                else None
+            )
+            by_height[height] = {
+                "_score": score,
+                "format_id": f["format_id"],
+                "resolution": f"{height}p",
+                "height": height,
+                "ext": ext,
+                "filesize_mb": filesize_mb,
+                "size_estimated": not is_exact or not has_embedded_audio,
+            }
+
+    formats = []
+    for item in sorted(by_height.values(), key=lambda x: x["height"], reverse=True):
+        item.pop("_score", None)
+        formats.append(item)
+
+    return formats[:8]
 
 
 @app.api_route("/", methods=["GET", "HEAD"])
@@ -335,39 +404,13 @@ def get_video_info(request: Request, payload: VideoInfoRequest):
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
-    formats = []
-    seen_heights = set()
-
-    for f in info.get("formats", []):
-        height = f.get("height")
-        vcodec = f.get("vcodec")
-        ext = f.get("ext")
-        filesize = f.get("filesize") or f.get("filesize_approx")
-
-        if height and vcodec and vcodec != "none" and ext in ("mp4", "webm"):
-            if height not in seen_heights:
-                seen_heights.add(height)
-                formats.append(
-                    {
-                        "format_id": f["format_id"],
-                        "resolution": f"{height}p",
-                        "height": height,
-                        "ext": ext,
-                        "filesize_mb": round(filesize / (1024 * 1024), 1)
-                        if filesize
-                        else None,
-                    }
-                )
-
-    formats.sort(key=lambda x: x["height"], reverse=True)
-
     return {
         "title": info.get("title") or "Untitled Video",
         "thumbnail": info.get("thumbnail"),
         "duration": info.get("duration"),
         "uploader": info.get("uploader") or info.get("channel") or "Unknown",
         "platform": info.get("extractor_key") or "Web",
-        "formats": formats[:8],
+        "formats": extract_formats_with_sizes(info),
     }
 
 
