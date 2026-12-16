@@ -23,7 +23,7 @@ MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "200"))
 MAX_FILESIZE_BYTES = MAX_FILESIZE_MB * 1024 * 1024
 
 limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ClipForge API", version="1.2.0")
+app = FastAPI(title="ClipForge API", version="1.3.0")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -33,6 +33,8 @@ app.add_middleware(
         "https://ankanlearn2003.github.io",
         "http://127.0.0.1:8000",
         "http://localhost:8000",
+        "http://127.0.0.1:7860",
+        "http://localhost:7860",
         "http://127.0.0.1:5500",
         "http://localhost:5500",
     ],
@@ -88,6 +90,17 @@ def validate_url(url: str) -> str:
     return clean_url
 
 
+def is_youtube_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+    )
+
+
 def get_vimeo_embed_url(url: str) -> str | None:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -100,6 +113,19 @@ def get_vimeo_embed_url(url: str) -> str | None:
     if privacy_hash:
         return f"https://player.vimeo.com/video/{video_id}?h={privacy_hash}"
     return f"https://player.vimeo.com/video/{video_id}"
+
+
+def get_proxy_url() -> str | None:
+    proxy = (os.environ.get("YTDLP_PROXY") or "").strip()
+    return proxy or None
+
+
+def get_youtube_clients_override() -> list[str] | None:
+    raw = (os.environ.get("YTDLP_YT_CLIENTS") or "").strip()
+    if not raw:
+        return None
+    clients = [c.strip() for c in raw.split(",") if c.strip()]
+    return clients or None
 
 
 def find_cookie_source() -> str | None:
@@ -139,13 +165,39 @@ def find_downloaded_file(temp_dir: str, preferred_ext: str) -> str | None:
     return max(files, key=os.path.getsize)
 
 
-def run_ytdlp_with_fallback(url: str, base_opts: dict, download: bool):
+def apply_runtime_opts(ydl_opts: dict, cookiefile: str | None) -> dict:
+    proxy_url = get_proxy_url()
+    yt_clients = get_youtube_clients_override()
+
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
+    if proxy_url:
+        ydl_opts["proxy"] = proxy_url
+    else:
+        ydl_opts["source_address"] = "0.0.0.0"
+
+    if yt_clients:
+        ydl_opts["extractor_args"] = {
+            **(ydl_opts.get("extractor_args") or {}),
+            "youtube": {"player_client": yt_clients},
+        }
+
+    return ydl_opts
+
+
+def run_ytdlp_with_fallback(
+    url: str, base_opts: dict, download: bool, warnings: list[str]
+):
     try:
         with yt_dlp.YoutubeDL(base_opts) as ydl:
             return ydl.extract_info(url, download=download)
     except yt_dlp.utils.DownloadError as err:
+        err_text = str(err).lower()
+        warn_text = " ".join(warnings).lower()
+
+        # Fallback 1: Public Vimeo links via embed player
         embed_url = get_vimeo_embed_url(url)
-        if embed_url and "logged-in" in str(err).lower():
+        if embed_url and "logged-in" in err_text:
             logger.info("Retrying Vimeo via embed player URL: %s", embed_url)
             retry_opts = {
                 **base_opts,
@@ -156,14 +208,43 @@ def run_ytdlp_with_fallback(url: str, base_opts: dict, download: bool):
             }
             with yt_dlp.YoutubeDL(retry_opts) as ydl:
                 return ydl.extract_info(embed_url, download=download)
+
+        # Fallback 2: YouTube alternate player clients on 403 / empty player response
+        if (
+            is_youtube_url(url)
+            and not get_youtube_clients_override()
+            and (
+                "403" in err_text
+                or "403" in warn_text
+                or "player response" in err_text
+            )
+        ):
+            fallback_clients = ["web_safari", "tv", "web"]
+            logger.info(
+                "Retrying YouTube with fallback player clients: %s", fallback_clients
+            )
+            retry_opts = {
+                **base_opts,
+                "extractor_args": {
+                    **(base_opts.get("extractor_args") or {}),
+                    "youtube": {"player_client": fallback_clients},
+                },
+            }
+            with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                return ydl.extract_info(url, download=download)
+
         raise
 
 
 def format_ytdlp_error(
-    err: Exception, has_cookies: bool, warnings: list[str] | None = None
+    err: Exception,
+    has_cookies: bool,
+    has_proxy: bool,
+    warnings: list[str] | None = None,
 ) -> str:
     msg = str(err).splitlines()[-1] if str(err) else "Extraction failed."
     lower_msg = msg.lower()
+    last_warning = warnings[-1] if warnings else ""
 
     if "sign in to confirm" in lower_msg and "not a bot" in lower_msg:
         if has_cookies:
@@ -176,8 +257,16 @@ def format_ytdlp_error(
             "Add cookies.txt to Render Secret Files to authenticate requests."
         )
 
-    if "failed to extract any player response" in lower_msg and warnings:
-        return f"{msg} | Cause: {warnings[-1]}"
+    if (
+        "403" in lower_msg or "403" in last_warning.lower()
+    ) and has_cookies and not has_proxy:
+        return (
+            "YouTube returned HTTP 403 Forbidden to this cloud server IP even with cookies. "
+            "Configure YTDLP_PROXY on Render or run the backend locally on your home IP."
+        )
+
+    if "failed to extract any player response" in lower_msg and last_warning:
+        return f"{msg} | Cause: {last_warning}"
 
     return msg
 
@@ -198,6 +287,7 @@ def health_check():
         "status": "ok",
         "service": "ClipForge",
         "cookies_configured": find_cookie_source() is not None,
+        "proxy_configured": get_proxy_url() is not None,
         "ffmpeg_available": shutil.which("ffmpeg") is not None,
         "deno_available": shutil.which("deno") is not None,
     }
@@ -211,24 +301,31 @@ def get_video_info(request: Request, payload: VideoInfoRequest):
     cookiefile = get_writable_cookiefile(temp_dir)
     ydl_logger = YtdlpLogger()
 
-    ydl_opts = {
-        "quiet": False,
-        "no_warnings": False,
-        "noplaylist": True,
-        "skip_download": True,
-        "cachedir": False,
-        "source_address": "0.0.0.0",
-        "logger": ydl_logger,
-    }
-    if cookiefile:
-        ydl_opts["cookiefile"] = cookiefile
+    ydl_opts = apply_runtime_opts(
+        {
+            "quiet": False,
+            "no_warnings": False,
+            "noplaylist": True,
+            "skip_download": True,
+            "cachedir": False,
+            "logger": ydl_logger,
+        },
+        cookiefile,
+    )
 
     try:
-        info = run_ytdlp_with_fallback(url, ydl_opts, download=False)
+        info = run_ytdlp_with_fallback(
+            url, ydl_opts, download=False, warnings=ydl_logger.warnings
+        )
     except yt_dlp.utils.DownloadError as e:
         raise HTTPException(
             status_code=400,
-            detail=format_ytdlp_error(e, cookiefile is not None, ydl_logger.warnings),
+            detail=format_ytdlp_error(
+                e,
+                cookiefile is not None,
+                get_proxy_url() is not None,
+                ydl_logger.warnings,
+            ),
         )
     except Exception:
         logger.exception("Unexpected error during /api/info")
@@ -302,7 +399,6 @@ def download_media(
             "quiet": False,
             "no_warnings": False,
             "cachedir": False,
-            "source_address": "0.0.0.0",
             "logger": ydl_logger,
             "max_filesize": MAX_FILESIZE_BYTES,
             "postprocessors": [
@@ -329,17 +425,17 @@ def download_media(
             "quiet": False,
             "no_warnings": False,
             "cachedir": False,
-            "source_address": "0.0.0.0",
             "logger": ydl_logger,
             "max_filesize": MAX_FILESIZE_BYTES,
         }
         preferred_ext = "mp4"
 
-    if cookiefile:
-        ydl_opts["cookiefile"] = cookiefile
+    ydl_opts = apply_runtime_opts(ydl_opts, cookiefile)
 
     try:
-        run_ytdlp_with_fallback(clean_url, ydl_opts, download=True)
+        run_ytdlp_with_fallback(
+            clean_url, ydl_opts, download=True, warnings=ydl_logger.warnings
+        )
 
         final_path = find_downloaded_file(temp_dir, preferred_ext)
         if not final_path:
@@ -361,7 +457,12 @@ def download_media(
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise HTTPException(
             status_code=400,
-            detail=format_ytdlp_error(e, cookiefile is not None, ydl_logger.warnings),
+            detail=format_ytdlp_error(
+                e,
+                cookiefile is not None,
+                get_proxy_url() is not None,
+                ydl_logger.warnings,
+            ),
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
