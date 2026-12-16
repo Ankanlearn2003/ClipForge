@@ -6,67 +6,157 @@
   <title>ClipForge — Universal Media Downloader</title>
   <style>
     :root {
-      --bg: #0b0f19;
-      --surface: #131a2a;
-      --surface-alt: #1b2438;
-      --border: #26324d;
-      --text: #eef2ff;
-      --muted: #94a3b8;
+      --bg: #0b1020;
+      --card: #131a2e;
+      --input-bg: #0e1426;
+      --border: #25304d;
+      --text: #e6ecff;
+      --muted: #8b99bb;
       --accent: #6366f1;
-      --accent-hover: #4f46e5;
-      --danger: #f87171;
-      --success: #34d399;
-      --warn: #fbbf24;
+      --accent-hover: #7578ff;
+      --low-glow: #38bdf8;
+      --high-glow: #a855f7;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #f87171;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
     body {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: radial-gradient(circle at top, #151e34 0%, var(--bg) 60%);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #131c36 0%, var(--bg) 55%);
       color: var(--text);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 2.5rem 1rem;
+      justify-content: center;
+      padding: 28px 16px;
     }
 
     .container {
       width: 100%;
       max-width: 720px;
-    }
-
-    header {
       text-align: center;
-      margin-bottom: 2rem;
     }
 
-    .brand {
-      font-size: 2.25rem;
+    h1 {
+      font-size: clamp(2rem, 4vw, 2.7rem);
       font-weight: 800;
       letter-spacing: -0.03em;
-      background: linear-gradient(90deg, #818cf8, #38bdf8);
+      background: linear-gradient(90deg, #60a5fa, #818cf8);
       -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      color: transparent;
+      margin-bottom: 10px;
     }
 
     .subtitle {
       color: var(--muted);
-      margin-top: 0.45rem;
       font-size: 0.98rem;
+      margin-bottom: 20px;
     }
 
-    .server-pill {
+    /* Engine Toggle Bar */
+    .engine-bar {
       display: inline-flex;
       align-items: center;
-      gap: 0.45rem;
-      margin-top: 0.85rem;
-      font-size: 0.78rem;
-      color: var(--muted);
-      background: var(--surface);
+      gap: 12px;
+      background: rgba(19, 26, 46, 0.9);
       border: 1px solid var(--border);
-      padding: 0.3rem 0.75rem;
+      border-radius: 999px;
+      padding: 8px 16px;
+      margin-bottom: 12px;
+      user-select: none;
+    }
+
+    .engine-label {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+      transition: color 0.2s ease, text-shadow 0.2s ease;
+    }
+
+    .engine-label.active-low {
+      color: var(--low-glow);
+      text-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+    }
+
+    .engine-label.active-high {
+      color: #c084fc;
+      text-shadow: 0 0 12px rgba(168, 85, 247, 0.45);
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 48px;
+      height: 26px;
+      cursor: pointer;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: var(--low-glow);
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+      transition: transform 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: rgba(99, 102, 241, 0.28);
+      border-color: rgba(168, 85, 247, 0.7);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(22px);
+      background: var(--high-glow);
+      box-shadow: 0 0 10px rgba(168, 85, 247, 0.65);
+    }
+
+    /* Status Pill */
+    .status-wrap {
+      margin-bottom: 22px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: rgba(19, 26, 46, 0.85);
+      border: 1px solid var(--border);
+      padding: 5px 13px;
       border-radius: 999px;
     }
 
@@ -77,47 +167,64 @@
       background: var(--warn);
     }
 
-    .dot.online { background: var(--success); }
-    .dot.offline { background: var(--danger); }
+    .dot.ready { background: var(--ok); }
+    .dot.error { background: var(--err); }
 
+    /* Main Card */
     .card {
-      background: var(--surface);
+      background: var(--card);
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 1.5rem;
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+      padding: 22px;
+      text-align: left;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
     }
 
-    .input-group {
+    .input-row {
       display: flex;
-      gap: 0.6rem;
-      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
     }
 
-    input[type="url"] {
+    .input-row input {
       flex: 1;
-      min-width: 220px;
-      padding: 0.85rem 1rem;
-      border-radius: 10px;
+      background: var(--input-bg);
       border: 1px solid var(--border);
-      background: var(--surface-alt);
+      border-radius: 10px;
+      padding: 13px 14px;
       color: var(--text);
-      font-size: 0.98rem;
+      font-size: 0.95rem;
       outline: none;
+      transition: border-color 0.2s;
     }
 
-    input[type="url"]:focus {
+    .input-row input:focus {
       border-color: var(--accent);
     }
 
-    button {
-      padding: 0.85rem 1.25rem;
+    .btn {
       border: none;
       border-radius: 10px;
-      font-size: 0.95rem;
+      padding: 0 18px;
+      font-size: 0.92rem;
       font-weight: 600;
       cursor: pointer;
-      transition: background 0.2s, opacity 0.2s;
+      transition: background 0.2s, opacity 0.2s, transform 0.1s;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: #1c2541;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #243055;
     }
 
     .btn-primary {
@@ -125,341 +232,486 @@
       color: #fff;
     }
 
-    .btn-primary:hover { background: var(--accent-hover); }
-    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
-
-    .btn-secondary {
-      background: var(--surface-alt);
-      color: var(--text);
-      border: 1px solid var(--border);
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
     }
-
-    .btn-secondary:hover { background: #23304b; }
 
     .platforms {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.45rem;
-      margin-top: 1rem;
+      gap: 8px;
+      margin-bottom: 6px;
     }
 
-    .pill {
-      font-size: 0.78rem;
+    .tag {
+      font-size: 0.76rem;
       color: var(--muted);
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      padding: 0.25rem 0.65rem;
+      background: rgba(14, 20, 38, 0.85);
+      border: 1px solid #202b47;
       border-radius: 999px;
+      padding: 4px 11px;
     }
 
-    .status {
-      margin-top: 1rem;
-      font-size: 0.92rem;
-      min-height: 1.3rem;
+    .feedback {
+      margin-top: 14px;
+      font-size: 0.88rem;
       line-height: 1.45;
+      display: none;
     }
 
-    .status.error { color: var(--danger); }
-    .status.info { color: var(--muted); }
-    .status.success { color: var(--success); }
+    .feedback.show { display: block; }
+    .feedback.error { color: var(--err); }
+    .feedback.success { color: #34d399; }
+    .feedback.info { color: #93c5fd; }
 
-    #resultCard {
+    /* Result Section */
+    .result {
       display: none;
-      margin-top: 1.5rem;
-      padding-top: 1.5rem;
+      margin-top: 18px;
+      padding-top: 18px;
       border-top: 1px solid var(--border);
     }
 
-    .preview {
+    .result.show {
       display: grid;
-      grid-template-columns: 220px 1fr;
-      gap: 1.25rem;
+      grid-template-columns: 210px 1fr;
+      gap: 18px;
       align-items: start;
     }
 
-    @media (max-width: 600px) {
-      .preview { grid-template-columns: 1fr; }
-    }
-
-    .thumb-wrap {
-      position: relative;
-      border-radius: 10px;
-      overflow: hidden;
-      background: #000;
-      aspect-ratio: 16 / 9;
-    }
-
-    #thumb {
+    .thumb {
       width: 100%;
-      height: 100%;
+      aspect-ratio: 16 / 9;
       object-fit: cover;
-      display: block;
+      border-radius: 10px;
+      background: #0b1020;
+      border: 1px solid var(--border);
     }
 
-    .badge {
+    .platform-badge {
       display: inline-block;
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       font-weight: 600;
-      padding: 0.2rem 0.6rem;
-      border-radius: 6px;
-      background: rgba(99, 102, 241, 0.2);
-      color: #a5b4fc;
-      margin-bottom: 0.5rem;
+      color: #93c5fd;
+      background: rgba(99, 102, 241, 0.16);
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
     }
 
-    #videoTitle {
-      font-size: 1.05rem;
-      line-height: 1.4;
-      margin-bottom: 0.45rem;
+    .video-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      margin-bottom: 4px;
+      line-height: 1.35;
     }
 
-    .meta {
-      font-size: 0.85rem;
+    .video-meta {
+      font-size: 0.83rem;
       color: var(--muted);
-      margin-bottom: 1rem;
+      margin-bottom: 14px;
     }
 
-    .mode-toggle {
-      display: flex;
-      gap: 0.5rem;
-      margin-bottom: 0.85rem;
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
     }
 
     .mode-btn {
-      flex: 1;
-      padding: 0.55rem;
-      font-size: 0.88rem;
-      background: var(--surface-alt);
-      color: var(--muted);
+      padding: 9px 12px;
+      border-radius: 9px;
       border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--muted);
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
     }
 
     .mode-btn.active {
-      background: rgba(99, 102, 241, 0.2);
+      color: var(--text);
       border-color: var(--accent);
-      color: var(--text);
+      background: rgba(99, 102, 241, 0.16);
     }
 
-    .download-controls {
+    .download-row {
       display: flex;
-      gap: 0.6rem;
-      flex-wrap: wrap;
+      gap: 10px;
     }
 
-    select {
+    .download-row select {
       flex: 1;
-      min-width: 170px;
-      padding: 0.75rem 0.9rem;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--surface-alt);
+      background: var(--input-bg);
       color: var(--text);
-      font-size: 0.92rem;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.88rem;
+      outline: none;
     }
 
-    footer {
-      margin-top: 2rem;
-      text-align: center;
-      font-size: 0.8rem;
+    .download-row .btn {
+      padding: 10px 20px;
+    }
+
+    .footer {
+      margin-top: 22px;
+      font-size: 0.78rem;
       color: var(--muted);
-      max-width: 600px;
       line-height: 1.5;
+      max-width: 600px;
+      margin-inline: auto;
+    }
+
+    @media (max-width: 640px) {
+      .input-row {
+        flex-wrap: wrap;
+      }
+      .input-row input {
+        width: 100%;
+      }
+      .input-row .btn {
+        flex: 1;
+        height: 44px;
+      }
+      .result.show {
+        grid-template-columns: 1fr;
+      }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <header>
-      <div class="brand">ClipForge</div>
-      <p class="subtitle">Paste a public video link to preview formats and download MP4 or MP3.</p>
-      <div class="server-pill">
-        <span id="serverDot" class="dot"></span>
-        <span id="serverText">Connecting to API...</span>
-      </div>
-    </header>
+    <h1>ClipForge</h1>
+    <p class="subtitle">Paste a public video link to preview formats and download MP4 or MP3.</p>
 
-    <main class="card">
-      <div class="input-group">
-        <input id="urlInput" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" />
-        <button class="btn-secondary" type="button" onclick="pasteLink()">Paste</button>
-        <button id="fetchBtn" class="btn-primary" type="button" onclick="fetchInfo()">Fetch</button>
+    <!-- Low Engine (Render) <-> High Engine (Railway) Toggle -->
+    <div class="engine-bar" aria-label="Backend engine selector">
+      <button type="button" id="lowLabel" class="engine-label">Low Engine</button>
+      <label class="switch" title="Switch between Low Engine (Render) and High Engine (Railway)">
+        <input type="checkbox" id="engineToggle" role="switch" aria-label="Toggle between Low Engine and High Engine" />
+        <span class="slider"></span>
+      </label>
+      <button type="button" id="highLabel" class="engine-label">High Engine</button>
+    </div>
+
+    <div class="status-wrap">
+      <div class="status-pill">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Checking API...</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="input-row">
+        <input
+          type="url"
+          id="urlInput"
+          placeholder="https://www.youtube.com/watch?v=..."
+          autocomplete="off"
+        />
+        <button type="button" id="pasteBtn" class="btn btn-secondary">Paste</button>
+        <button type="button" id="fetchBtn" class="btn btn-primary">Fetch</button>
       </div>
 
       <div class="platforms">
-        <span class="pill">YouTube</span>
-        <span class="pill">Instagram</span>
-        <span class="pill">Facebook</span>
-        <span class="pill">X / Twitter</span>
-        <span class="pill">LinkedIn</span>
-        <span class="pill">Vimeo</span>
+        <span class="tag">YouTube</span>
+        <span class="tag">Instagram</span>
+        <span class="tag">Facebook</span>
+        <span class="tag">X / Twitter</span>
+        <span class="tag">LinkedIn</span>
+        <span class="tag">Vimeo</span>
       </div>
 
-      <p id="status" class="status info"></p>
+      <div id="feedback" class="feedback"></div>
 
-      <section id="resultCard">
-        <div class="preview">
-          <div class="thumb-wrap">
-            <img id="thumb" alt="Video preview thumbnail" />
+      <div id="result" class="result">
+        <img id="thumb" class="thumb" alt="Video thumbnail" />
+        <div>
+          <span id="platformBadge" class="platform-badge">Web</span>
+          <div id="videoTitle" class="video-title"></div>
+          <div id="videoMeta" class="video-meta"></div>
+
+          <div class="mode-tabs">
+            <button type="button" id="modeVideo" class="mode-btn active">Video (MP4)</button>
+            <button type="button" id="modeAudio" class="mode-btn">Audio Only (MP3)</button>
           </div>
-          <div>
-            <span id="platformBadge" class="badge"></span>
-            <h2 id="videoTitle"></h2>
-            <p id="videoMeta" class="meta"></p>
 
-            <div class="mode-toggle">
-              <button id="videoModeBtn" class="mode-btn active" type="button" onclick="setMode('video')">Video (MP4)</button>
-              <button id="audioModeBtn" class="mode-btn" type="button" onclick="setMode('audio')">Audio Only (MP3)</button>
-            </div>
-
-            <div class="download-controls">
-              <select id="formatSelect"></select>
-              <button id="downloadBtn" class="btn-primary" type="button" onclick="startDownload()">Download</button>
-            </div>
+          <div class="download-row">
+            <select id="formatSelect"></select>
+            <button type="button" id="downloadBtn" class="btn btn-primary">Download</button>
           </div>
         </div>
-      </section>
-    </main>
+      </div>
+    </div>
 
-    <footer>
-      ClipForge supports publicly accessible, non-DRM media only (max 200 MB per file).
-      Ensure you have permission from the content owner and comply with each platform's Terms of Service.
-    </footer>
+    <p class="footer">
+      ClipForge supports publicly accessible, non-DRM media only (max 200 MB per file). Ensure you have
+      permission from the content owner and comply with each platform's Terms of Service.
+    </p>
   </div>
 
   <script>
-    const API = "https://clipforge-12qy.onrender.com";
-    let currentMode = "video";
-    let currentUrl = "";
+    const ENGINES = {
+      low: {
+        label: "Low Engine",
+        url: "https://clipforge-12qy.onrender.com",
+      },
+      high: {
+        label: "High Engine",
+        url: "https://clipforge-production-c07ae792.up.railway.app",
+      },
+    };
 
-    function setStatus(message, type = "info") {
-      const el = document.getElementById("status");
-      el.textContent = message;
-      el.className = `status ${type}`;
+    const STORAGE_KEY = "clipforge_engine";
+    let activeEngine = "low"; // Default to Low Engine to preserve Railway free credit
+    let healthCheckToken = 0;
+    let currentUrl = "";
+    let currentVideo = null;
+    let currentMode = "video";
+
+    const engineToggle = document.getElementById("engineToggle");
+    const lowLabel = document.getElementById("lowLabel");
+    const highLabel = document.getElementById("highLabel");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const urlInput = document.getElementById("urlInput");
+    const pasteBtn = document.getElementById("pasteBtn");
+    const fetchBtn = document.getElementById("fetchBtn");
+    const feedback = document.getElementById("feedback");
+    const resultEl = document.getElementById("result");
+    const thumbEl = document.getElementById("thumb");
+    const platformBadge = document.getElementById("platformBadge");
+    const videoTitle = document.getElementById("videoTitle");
+    const videoMeta = document.getElementById("videoMeta");
+    const modeVideoBtn = document.getElementById("modeVideo");
+    const modeAudioBtn = document.getElementById("modeAudio");
+    const formatSelect = document.getElementById("formatSelect");
+    const downloadBtn = document.getElementById("downloadBtn");
+
+    function getApiBase() {
+      return ENGINES[activeEngine].url;
+    }
+
+    function showFeedback(message, type = "info") {
+      feedback.textContent = message;
+      feedback.className = `feedback show ${type}`;
+    }
+
+    function clearFeedback() {
+      feedback.textContent = "";
+      feedback.className = "feedback";
     }
 
     function formatDuration(seconds) {
-      if (!seconds || isNaN(seconds)) return "Unknown length";
-      const hrs = Math.floor(seconds / 3600);
-      const mins = Math.floor((seconds % 3600) / 60);
-      const secs = Math.floor(seconds % 60);
-      if (hrs > 0) {
-        return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-      }
-      return `${mins}:${String(secs).padStart(2, "0")}`;
+      if (!seconds || isNaN(seconds)) return "";
+      const s = Math.floor(seconds);
+      const hrs = Math.floor(s / 3600);
+      const mins = Math.floor((s % 3600) / 60);
+      const secs = s % 60;
+      const pad = (n) => String(n).padStart(2, "0");
+      return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
     }
 
-    async function wakeUpServer() {
-      const dot = document.getElementById("serverDot");
-      const text = document.getElementById("serverText");
+    function updateEngineUI() {
+      const isHigh = activeEngine === "high";
+      engineToggle.checked = isHigh;
+      lowLabel.classList.toggle("active-low", !isHigh);
+      highLabel.classList.toggle("active-high", isHigh);
+    }
+
+    async function checkHealth() {
+      const token = ++healthCheckToken;
+      const engine = ENGINES[activeEngine];
+
+      statusDot.className = "dot";
+      statusText.textContent = `Connecting to ${engine.label}...`;
+
       try {
-        const res = await fetch(`${API}/health`);
-        if (res.ok) {
-          dot.className = "dot online";
-          text.textContent = "API Ready";
+        const res = await fetch(`${engine.url}/health`, { cache: "no-store" });
+        if (token !== healthCheckToken) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.status === "ok") {
+          statusDot.className = "dot ready";
+          statusText.textContent = `${engine.label} Ready`;
         } else {
-          dot.className = "dot offline";
-          text.textContent = "API Error";
+          throw new Error("Unhealthy");
         }
       } catch {
-        dot.className = "dot offline";
-        text.textContent = "API Waking Up / Unreachable";
+        if (token !== healthCheckToken) return;
+        statusDot.className = "dot error";
+        statusText.textContent = `${engine.label} Offline / Waking`;
       }
     }
 
-    async function pasteLink() {
+    function setEngine(engineKey) {
+      if (!ENGINES[engineKey]) return;
+      activeEngine = engineKey;
       try {
-        const text = await navigator.clipboard.readText();
-        document.getElementById("urlInput").value = text.trim();
-      } catch {
-        setStatus("Clipboard permission denied. Paste manually using Ctrl+V.", "error");
+        localStorage.setItem(STORAGE_KEY, activeEngine);
+      } catch {}
+      updateEngineUI();
+      clearFeedback();
+      checkHealth();
+    }
+
+    function populateFormats() {
+      formatSelect.innerHTML = "";
+      if (currentMode === "audio") {
+        const opt = document.createElement("option");
+        opt.value = "best";
+        opt.textContent = "Best Audio (MP3 192 kbps)";
+        formatSelect.appendChild(opt);
+        formatSelect.disabled = true;
+        return;
+      }
+
+      formatSelect.disabled = false;
+      const bestOpt = document.createElement("option");
+      bestOpt.value = "best";
+      bestOpt.textContent = "Best Available (Auto MP4)";
+      formatSelect.appendChild(bestOpt);
+
+      const formats = (currentVideo && currentVideo.formats) || [];
+      for (const f of formats) {
+        const opt = document.createElement("option");
+        opt.value = f.format_id;
+        const size = f.filesize_mb ? ` (~${f.filesize_mb} MB)` : "";
+        opt.textContent = `${f.resolution} (${f.ext.toUpperCase()})${size}`;
+        formatSelect.appendChild(opt);
       }
     }
 
     function setMode(mode) {
       currentMode = mode;
-      document.getElementById("videoModeBtn").classList.toggle("active", mode === "video");
-      document.getElementById("audioModeBtn").classList.toggle("active", mode === "audio");
-      document.getElementById("formatSelect").style.display = mode === "video" ? "block" : "none";
+      modeVideoBtn.classList.toggle("active", mode === "video");
+      modeAudioBtn.classList.toggle("active", mode === "audio");
+      populateFormats();
     }
 
     async function fetchInfo() {
-      const url = document.getElementById("urlInput").value.trim();
-      const fetchBtn = document.getElementById("fetchBtn");
-      const resultCard = document.getElementById("resultCard");
-
+      const url = urlInput.value.trim();
       if (!url) {
-        setStatus("Please paste a video link first.", "error");
+        showFeedback("Paste a public video URL first.", "error");
         return;
       }
 
       fetchBtn.disabled = true;
       fetchBtn.textContent = "Fetching...";
-      resultCard.style.display = "none";
-      setStatus("Analyzing link... (First request may take ~40s if the server is waking up.)", "info");
+      resultEl.classList.remove("show");
+      showFeedback(`Analyzing link with ${ENGINES[activeEngine].label}...`, "info");
 
       try {
-        const res = await fetch(`${API}/api/info`, {
+        const res = await fetch(`${getApiBase()}/api/info`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url }),
         });
 
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Could not fetch video information.");
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `Request failed (HTTP ${res.status})`);
+        }
 
         currentUrl = url;
-        document.getElementById("thumb").src = data.thumbnail || "";
-        document.getElementById("platformBadge").textContent = data.platform;
-        document.getElementById("videoTitle").textContent = data.title;
-        document.getElementById("videoMeta").textContent =
-          `${data.uploader} • ${formatDuration(data.duration)}`;
+        currentVideo = data;
 
-        const select = document.getElementById("formatSelect");
-        select.innerHTML = `<option value="best">Best Available (Auto MP4)</option>`;
+        thumbEl.src = data.thumbnail || "";
+        platformBadge.textContent = data.platform || "Web";
+        videoTitle.textContent = data.title || "Untitled Video";
 
-        (data.formats || []).forEach((f) => {
-          const opt = document.createElement("option");
-          opt.value = f.format_id;
-          const sizeLabel = f.filesize_mb ? ` — ~${f.filesize_mb} MB` : "";
-          opt.textContent = `${f.resolution} (${f.ext.toUpperCase()})${sizeLabel}`;
-          select.appendChild(opt);
-        });
+        const dur = formatDuration(data.duration);
+        videoMeta.textContent = dur ? `${data.uploader} · ${dur}` : data.uploader;
 
         setMode("video");
-        resultCard.style.display = "block";
-        setStatus("Ready to download.", "success");
+        resultEl.classList.add("show");
+        showFeedback(`Ready to download via ${ENGINES[activeEngine].label}.`, "success");
       } catch (err) {
-        setStatus(err.message || "Network error. Check if the backend server is live.", "error");
+        showFeedback(err.message || "Failed to fetch video info.", "error");
       } finally {
         fetchBtn.disabled = false;
         fetchBtn.textContent = "Fetch";
       }
     }
 
-    function startDownload() {
+    async function startDownload() {
       if (!currentUrl) return;
-      const formatId = currentMode === "audio"
-        ? "best"
-        : document.getElementById("formatSelect").value;
+      const formatId = formatSelect.value || "best";
+      const ext = currentMode === "audio" ? "mp3" : "mp4";
+      const safeTitle = (currentVideo?.title || "clipforge_media")
+        .replace(/[^a-zA-Z0-9._-]+/g, "_")
+        .slice(0, 70);
 
-      const params = new URLSearchParams({
-        url: currentUrl,
-        format_id: formatId,
-        mode: currentMode,
-      });
+      const endpoint =
+        `${getApiBase()}/api/download?url=${encodeURIComponent(currentUrl)}` +
+        `&format_id=${encodeURIComponent(formatId)}&mode=${encodeURIComponent(currentMode)}`;
 
-      setStatus(
-        "Preparing and merging media on the server... Your browser download will start shortly.",
-        "info"
-      );
-      window.location.href = `${API}/api/download?${params.toString()}`;
+      downloadBtn.disabled = true;
+      downloadBtn.textContent = "Processing...";
+      showFeedback(`Downloading & merging on ${ENGINES[activeEngine].label}...`, "info");
+
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `Download failed (HTTP ${res.status})`);
+        }
+
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = `${safeTitle}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+
+        showFeedback(`Download started (${ext.toUpperCase()}).`, "success");
+      } catch (err) {
+        showFeedback(err.message || "Download failed.", "error");
+      } finally {
+        downloadBtn.disabled = false;
+        downloadBtn.textContent = "Download";
+      }
     }
 
-    document.getElementById("urlInput").addEventListener("keydown", (e) => {
+    // Event bindings
+    engineToggle.addEventListener("change", () => {
+      setEngine(engineToggle.checked ? "high" : "low");
+    });
+    lowLabel.addEventListener("click", () => setEngine("low"));
+    highLabel.addEventListener("click", () => setEngine("high"));
+
+    pasteBtn.addEventListener("click", async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) urlInput.value = text.trim();
+      } catch {
+        showFeedback("Clipboard access blocked—paste manually with Ctrl+V.", "error");
+      }
+    });
+
+    fetchBtn.addEventListener("click", fetchInfo);
+    urlInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") fetchInfo();
     });
 
-    wakeUpServer();
+    modeVideoBtn.addEventListener("click", () => setMode("video"));
+    modeAudioBtn.addEventListener("click", () => setMode("audio"));
+    downloadBtn.addEventListener("click", startDownload);
+
+    // Initialize saved engine preference
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved && ENGINES[saved]) activeEngine = saved;
+    } catch {}
+    updateEngineUI();
+    checkHealth();
   </script>
 </body>
 </html>
