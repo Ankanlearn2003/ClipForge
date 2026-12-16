@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import logging
 import os
@@ -23,7 +24,7 @@ MAX_FILESIZE_MB = int(os.environ.get("MAX_FILESIZE_MB", "200"))
 MAX_FILESIZE_BYTES = MAX_FILESIZE_MB * 1024 * 1024
 
 limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ClipForge API", version="1.4.0")
+app = FastAPI(title="ClipForge API", version="1.4.1")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -140,13 +141,43 @@ def find_cookie_source() -> str | None:
     return None
 
 
+def get_cookie_env_bytes() -> bytes | None:
+    b64_raw = (os.environ.get("YTDLP_COOKIES_B64") or "").strip()
+    if b64_raw:
+        try:
+            decoded = base64.b64decode(b64_raw)
+            if decoded.strip():
+                return decoded
+        except Exception:
+            logger.warning("Failed to decode YTDLP_COOKIES_B64")
+
+    text_raw = (os.environ.get("YTDLP_COOKIES_TEXT") or "").strip()
+    if text_raw:
+        if "\n" not in text_raw and "\\n" in text_raw:
+            text_raw = text_raw.replace("\\n", "\n")
+        return text_raw.encode("utf-8")
+
+    return None
+
+
+def has_cookies_configured() -> bool:
+    return find_cookie_source() is not None or get_cookie_env_bytes() is not None
+
+
 def get_writable_cookiefile(target_dir: str) -> str | None:
-    src = find_cookie_source()
-    if not src:
-        return None
     dst = os.path.join(target_dir, "cookies.txt")
-    shutil.copyfile(src, dst)
-    return dst
+    src = find_cookie_source()
+    if src:
+        shutil.copyfile(src, dst)
+        return dst
+
+    env_bytes = get_cookie_env_bytes()
+    if env_bytes:
+        with open(dst, "wb") as f:
+            f.write(env_bytes)
+        return dst
+
+    return None
 
 
 def find_downloaded_file(temp_dir: str, preferred_ext: str) -> str | None:
@@ -248,11 +279,11 @@ def format_ytdlp_error(
         if has_cookies:
             return (
                 "Platform rejected the server session (bot check). "
-                "Refresh cookies.txt in Render Secret Files."
+                "Refresh cookies.txt (Render Secret Files or Railway YTDLP_COOKIES_B64)."
             )
         return (
             "Platform blocked this cloud IP (bot check). "
-            "Add cookies.txt to Render Secret Files to authenticate requests."
+            "Configure cookies.txt (Render Secret Files or Railway YTDLP_COOKIES_B64)."
         )
 
     if (
@@ -260,7 +291,7 @@ def format_ytdlp_error(
     ) and has_cookies and not has_proxy:
         return (
             "YouTube returned HTTP 403 Forbidden to this cloud server IP even with cookies. "
-            "Configure YTDLP_PROXY on Render or run the backend locally on your home IP."
+            "Configure YTDLP_PROXY or run the backend locally on your home IP."
         )
 
     if "failed to extract any player response" in lower_msg and last_warning:
@@ -305,7 +336,9 @@ def extract_formats_with_sizes(info: dict) -> list[dict]:
         has_embedded_audio = bool(acodec and acodec != "none")
         total_bytes = None
         if raw_bytes:
-            total_bytes = float(raw_bytes) + (0.0 if has_embedded_audio else best_audio_bytes)
+            total_bytes = float(raw_bytes) + (
+                0.0 if has_embedded_audio else best_audio_bytes
+            )
 
         is_hls = "m3u8" in protocol
         # Prefer formats with real byte sizes over HLS streams without size metadata
@@ -355,7 +388,7 @@ def health_check():
     return {
         "status": "ok",
         "service": "ClipForge",
-        "cookies_configured": find_cookie_source() is not None,
+        "cookies_configured": has_cookies_configured(),
         "proxy_configured": get_proxy_url() is not None,
         "ffmpeg_available": shutil.which("ffmpeg") is not None,
         "deno_available": shutil.which("deno") is not None,
