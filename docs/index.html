@@ -467,7 +467,8 @@
     };
 
     const STORAGE_KEY = "clipforge_engine";
-    let activeEngine = "low"; // Default to Low Engine to preserve Railway free credit
+    const MAX_MB = 200;
+    let activeEngine = "low";
     let healthCheckToken = 0;
     let currentUrl = "";
     let currentVideo = null;
@@ -516,6 +517,13 @@
       return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
     }
 
+    function formatSizeTag(mb, estimated = true) {
+      if (!mb || isNaN(mb)) return "";
+      const prefix = estimated ? "~" : "";
+      const limitFlag = mb > MAX_MB ? " — Over 200 MB limit" : "";
+      return ` (${prefix}${mb} MB${limitFlag})`;
+    }
+
     function updateEngineUI() {
       const isHigh = activeEngine === "high";
       engineToggle.checked = isHigh;
@@ -561,26 +569,37 @@
 
     function populateFormats() {
       formatSelect.innerHTML = "";
+
       if (currentMode === "audio") {
         const opt = document.createElement("option");
         opt.value = "best";
-        opt.textContent = "Best Audio (MP3 192 kbps)";
+        let sizeText = "";
+        if (currentVideo && currentVideo.duration) {
+          const mp3Mb = Math.max(
+            0.1,
+            Math.round((((192 * 1000) / 8) * currentVideo.duration) / (1024 * 1024) * 10) / 10
+          );
+          sizeText = formatSizeTag(mp3Mb, true);
+        }
+        opt.textContent = `Best Audio (MP3 192 kbps)${sizeText}`;
         formatSelect.appendChild(opt);
         formatSelect.disabled = true;
         return;
       }
 
       formatSelect.disabled = false;
+      const formats = (currentVideo && currentVideo.formats) || [];
+
       const bestOpt = document.createElement("option");
       bestOpt.value = "best";
-      bestOpt.textContent = "Best Available (Auto MP4)";
+      const topSize = formats.length > 0 ? formatSizeTag(formats[0].filesize_mb, true) : "";
+      bestOpt.textContent = `Best Available (Auto MP4)${topSize}`;
       formatSelect.appendChild(bestOpt);
 
-      const formats = (currentVideo && currentVideo.formats) || [];
       for (const f of formats) {
         const opt = document.createElement("option");
         opt.value = f.format_id;
-        const size = f.filesize_mb ? ` (~${f.filesize_mb} MB)` : "";
+        const size = formatSizeTag(f.filesize_mb, f.size_estimated !== false);
         opt.textContent = `${f.resolution} (${f.ext.toUpperCase()})${size}`;
         formatSelect.appendChild(opt);
       }
